@@ -133,10 +133,13 @@ public static class Installer
         if (wipeData)
             try { Directory.Delete(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Notch"), true); } catch { }
 
-        // Calisan exe kendini silemez: kapandiktan sonra klasoru sil
-        Process.Start(new ProcessStartInfo("cmd.exe", $"/c timeout /t 2 /nobreak >nul & rmdir /s /q \"{InstallDir}\"")
-            { CreateNoWindow = true, UseShellExecute = false });
         MessageBox.Show("Notch kaldırıldı.", "Notch", MessageBoxButton.OK, MessageBoxImage.Information);
+
+        // Calisan exe kendini silemez: bu surec kapanana kadar (en fazla ~30 sn) silmeyi tekrar dene
+        // Bekleme basta: IF'ten sonraki komutlar IF'in govdesine dahil olur.
+        // "timeout" konsolsuz (CreateNoWindow) calisinca hic beklemez; 1 sn beklemek icin ping kullanilir.
+        var script = $"for /l %i in (1,1,30) do (ping -n 2 127.0.0.1 >nul & rmdir /s /q \"{InstallDir}\" 2>nul & if not exist \"{InstallDir}\" exit /b 0)";
+        Process.Start(new ProcessStartInfo("cmd.exe", "/c " + script) { CreateNoWindow = true, UseShellExecute = false });
         return 0;
     }
 
@@ -202,7 +205,14 @@ public static class Installer
 
         if (File.Exists(old)) File.Delete(old);
         File.Move(exe, old);          // calisan exe yeniden adlandirilabilir
-        File.Move(tmp, exe);
+        try { File.Move(tmp, exe); }
+        catch
+        {
+            // Yeni dosya yerine konamadi (or. antivirus kilitledi): eski exe'yi geri koy
+            try { File.Move(old, exe); } catch { }
+            try { File.Delete(tmp); } catch { }
+            throw;
+        }
         if (IsInstalledCopy) try { WriteRegistration(); } catch { }
         StartAfterExit(exe);
         return true;

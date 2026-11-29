@@ -9,7 +9,8 @@ using Microsoft.Data.Sqlite;
 
 namespace Notch.Services;
 
-public sealed record WinNotification(string App, string Title, string Body, string? ImagePath, DateTime Time, string Aumid);
+/// <param name="Quiet">Yalnizca gecmise yazilir, notch'ta gosterilmez (toplu gelislerde eskiler).</param>
+public sealed record WinNotification(string App, string Title, string Body, string? ImagePath, DateTime Time, string Aumid, bool Quiet = false);
 
 /// <summary>
 /// Windows bildirimlerini (WhatsApp, Zoom, Discord, Teams...) yakalar.
@@ -50,7 +51,7 @@ public sealed class WindowsNotificationService : IDisposable
         if (!File.Exists(db)) return;
         var stamp = Max(File.GetLastWriteTimeUtc(db), File.GetLastWriteTimeUtc(db + "-wal"));
         if (stamp == _lastStamp && _lastId >= 0) return;
-        _lastStamp = stamp;
+        // _lastStamp yalnizca okuma basarili olunca guncellenir: hata olursa sonraki tur tekrar dener
 
         Directory.CreateDirectory(TempDir);
         var copy = Path.Combine(TempDir, "w.db");
@@ -72,6 +73,7 @@ public sealed class WindowsNotificationService : IDisposable
             using var c0 = con.CreateCommand();
             c0.CommandText = "SELECT IFNULL(MAX(Id), 0) FROM Notification";
             _lastId = Convert.ToInt64(c0.ExecuteScalar());
+            _lastStamp = stamp;
             return;
         }
 
@@ -98,9 +100,13 @@ public sealed class WindowsNotificationService : IDisposable
         }
         con.Close();
         SqliteConnection.ClearAllPools();
+        _lastStamp = stamp;
 
-        // Bir anda cok bildirim gelirse yalnizca sonuncusunu goster
-        if (found.Count > 0) Received?.Invoke(found[^1]);
+        // Hepsi geldikleri sirayla gecmise yazilir; uyku donusu gibi toplu gelislerde yalnizca son
+        // MaxToasts tanesi notch'ta sirayla gosterilir
+        const int MaxToasts = 5;
+        for (int i = 0; i < found.Count; i++)
+            Received?.Invoke(i < found.Count - MaxToasts ? found[i] with { Quiet = true } : found[i]);
     }
 
     static WinNotification? Parse(string? payload, string aumid)

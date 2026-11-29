@@ -20,6 +20,8 @@ public sealed class LyricsService
     readonly Dictionary<string, List<(TimeSpan T, string Line)>?> _cache = new();
     List<(TimeSpan T, string Line)>? _lines;
     string _key = "";
+    string _failedKey = "";
+    DateTime _retryAt;
 
     static readonly Regex LrcLine = new(@"^\[(\d+):(\d+(?:\.\d+)?)\](.*)$", RegexOptions.Compiled);
 
@@ -29,14 +31,17 @@ public sealed class LyricsService
 
     public async Task Load(string title, string artist, TimeSpan duration)
     {
-        if (!AppSettings.Current.Lyrics || title.Length == 0) { Set(null, ""); return; }
+        if (!AppSettings.Current.Lyrics || title.Length == 0) { _key = ""; Set(null, ""); return; }
         var key = artist + "\u0001" + title;
-        if (key == _key) return;
+        if (key == _key && !(key == _failedKey && DateTime.UtcNow >= _retryAt)) return;
         _key = key;
         if (_cache.TryGetValue(key, out var cached)) { Set(cached, key); return; }
         Set(null, key);
 
+        // Yeniden deneme suruyorken gelen olaylar ayni istegi tekrar baslatmasin
+        if (key == _failedKey) _retryAt = DateTime.UtcNow.AddSeconds(30);
         List<(TimeSpan, string)>? lines = null;
+        bool failed = false;
         try
         {
             var url = $"https://lrclib.net/api/get?track_name={Uri.EscapeDataString(title)}&artist_name={Uri.EscapeDataString(artist)}";
@@ -62,9 +67,14 @@ public sealed class LyricsService
                 lines = Parse(doc.RootElement);
             }
         }
+        // Ag hatasi / zaman asimi: onbellege yazma, sonra tekrar sor. Bozuk yanit: soz yok diye onbellege yaz.
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { failed = true; }
         catch { }
 
-        _cache[key] = lines;
+        if (!failed) _cache[key] = lines;
+        // Ag hatasi: ayni sarki icin 30 sn sonra yeniden dene (her zaman cizelgesi olayinda degil)
+        if (failed) { _failedKey = key; _retryAt = DateTime.UtcNow.AddSeconds(30); }
+        else if (_failedKey == key) _failedKey = "";
         if (_key == key) Set(lines, key);
     }
 

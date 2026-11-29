@@ -258,7 +258,7 @@ public partial class MainWindow
         var blocked = S.NotifyBlockList.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (blocked.Any(b => n.App.Contains(b, StringComparison.CurrentCultureIgnoreCase))) return;
         AddToHistory(n);
-        if (FocusActive) return; // odak modu: yalnizca gecmise kaydet
+        if (FocusActive || n.Quiet) return; // odak modu / toplu gelis: yalnizca gecmise kaydet
 
         string title, sub;
         if (S.NotifyShowContent)
@@ -316,6 +316,7 @@ public partial class MainWindow
         r.Val.Text = $"{v * 100:0}";
         r.Mute.Content = muted ? "\uE74F" : "\uE767";
         r.Mute.Foreground = muted ? MutedBrush : SubBrush;
+        r.Mute.Tag = muted; // tiklamada guncel durum buradan okunur (Notch disindan degismis olabilir)
     }
 
     void RebuildOutputs(List<OutputDevice> outs)
@@ -412,7 +413,6 @@ public partial class MainWindow
         SetRow(row, vol, muted);
         _updatingMixer = false;
 
-        bool isMuted = muted;
         sl.ValueChanged += (_, e) =>
         {
             val.Text = $"{e.NewValue:0}";
@@ -420,7 +420,7 @@ public partial class MainWindow
         };
         mute.Click += (_, _) =>
         {
-            isMuted = !isMuted;
+            bool isMuted = mute.Tag is not true;
             setMute(isMuted);
             SetRow(row, sl.Value / 100.0, isMuted);
         };

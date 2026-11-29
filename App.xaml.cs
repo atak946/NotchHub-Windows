@@ -46,7 +46,15 @@ public partial class App : Application
 
         // Beklenmeyen hatalar uygulamayi kapatmasin; %AppData%\Notch\error.log'a yazilsin
         DispatcherUnhandledException += (_, ev) => { LogError(ev.Exception); ev.Handled = true; };
-        AppDomain.CurrentDomain.UnhandledException += (_, ev) => LogError(ev.ExceptionObject as Exception);
+        AppDomain.CurrentDomain.UnhandledException += (_, ev) =>
+        {
+            LogError(ev.ExceptionObject as Exception);
+            // Cokmede Windows bildirim kutulari kapali kalmasin
+            try { BannerControl.RestoreAll(); } catch { }
+        };
+        // Oturum kapatma / yeniden baslatma: tepsiden "Cikis" yapilmadan kapanir, kutulari geri ac
+        // (Notch acilista ayar aciksa yeniden kapatir). SessionEnded, kapatma iptal edilmediyse gelir.
+        SystemEvents.SessionEnded += (_, _) => { try { BannerControl.RestoreAll(); } catch { } };
         System.Threading.Tasks.TaskScheduler.UnobservedTaskException += (_, ev) => { LogError(ev.Exception); ev.SetObserved(); };
 
         ApplyAutostart();

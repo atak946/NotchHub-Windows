@@ -19,8 +19,10 @@ public sealed class SystemStatsService : IDisposable
 
     readonly CancellationTokenSource _cts = new();
     PerformanceCounter? _cpu;
-    readonly Dictionary<string, PerformanceCounter> _gpu = new();
-    DateTime _gpuRefreshed = DateTime.MinValue;
+    // GPU: her motor icin ayri PerformanceCounter, her okumada tum "GPU Engine" tablosunu yeniden ceker
+    // (oyunda yuzlerce ornek = saniyede yuzlerce tam okuma). Bunun yerine tablo saniyede bir kez okunur.
+    readonly PerformanceCounterCategory _gpuCat = new("GPU Engine");
+    Dictionary<string, CounterSample> _gpuPrev = new();
     long _rx, _tx;
     DateTime _netAt = DateTime.MinValue;
 
@@ -32,7 +34,7 @@ public sealed class SystemStatsService : IDisposable
         {
             try
             {
-                if (!Active) { await Task.Delay(300, ct); continue; }
+                if (!Active) { _gpuPrev = new(); await Task.Delay(300, ct); continue; } // acilinca eski ortalama gosterilmesin
                 Updated?.Invoke(Sample());
                 await Task.Delay(1000, ct);
             }
@@ -52,34 +54,23 @@ public sealed class SystemStatsService : IDisposable
         }
         double cpu = Math.Clamp(_cpu.NextValue(), 0, 100);
 
-        // GPU: 3D motorlarinin toplam kullanimi
-        if ((DateTime.UtcNow - _gpuRefreshed).TotalSeconds > 10)
-        {
-            _gpuRefreshed = DateTime.UtcNow;
-            try
-            {
-                var names = new PerformanceCounterCategory("GPU Engine").GetInstanceNames()
-                    .Where(n => n.EndsWith("engtype_3D", StringComparison.Ordinal)).ToHashSet();
-                foreach (var gone in _gpu.Keys.Where(k => !names.Contains(k)).ToList())
-                {
-                    _gpu[gone].Dispose();
-                    _gpu.Remove(gone);
-                }
-                foreach (var n in names.Where(n => !_gpu.ContainsKey(n)))
-                {
-                    var pc = new PerformanceCounter("GPU Engine", "Utilization Percentage", n);
-                    pc.NextValue();
-                    _gpu[n] = pc;
-                }
-            }
-            catch { }
-        }
+        // GPU: 3D motorlarinin toplam kullanimi (tek okuma; yuzde iki ornek arasindan hesaplanir)
         double gpu = 0;
-        foreach (var (name, pc) in _gpu.ToList())
+        try
         {
-            try { gpu += pc.NextValue(); }
-            catch { pc.Dispose(); _gpu.Remove(name); }
+            var next = new Dictionary<string, CounterSample>();
+            var data = _gpuCat.ReadCategory()["Utilization Percentage"];
+            if (data != null)
+                foreach (InstanceData d in data.Values)
+                {
+                    if (!d.InstanceName.EndsWith("engtype_3D", StringComparison.Ordinal)) continue;
+                    next[d.InstanceName] = d.Sample;
+                    if (_gpuPrev.TryGetValue(d.InstanceName, out var prev))
+                        gpu += CounterSample.Calculate(prev, d.Sample);
+                }
+            _gpuPrev = next;
         }
+        catch { _gpuPrev = new(); }
         gpu = Math.Clamp(gpu, 0, 100);
 
         // RAM
@@ -116,6 +107,5 @@ public sealed class SystemStatsService : IDisposable
     {
         _cts.Cancel();
         _cpu?.Dispose();
-        foreach (var pc in _gpu.Values) pc.Dispose();
     }
 }
