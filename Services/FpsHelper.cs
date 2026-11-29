@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -39,7 +40,7 @@ public static class FpsHelper
     /// Yardimcinin davranisini degistiren her surumde yukseltilmeli (olcum kodu, TraceEvent paketi, gorev ayari):
     /// daha eski kurulu yardimci icin "Güncelle" dugmesi cikar.
     /// </summary>
-    static readonly Version MinHelperVersion = new(1, 4, 1);
+    static readonly Version MinHelperVersion = new(1, 5, 2);
 
     /// <summary>Eski surumun yardimcisi hala kurulu veya hic cikti yazmiyor: yeniden etkinlestirilmeli.</summary>
     public static bool IsOutdated()
@@ -112,7 +113,14 @@ public static class FpsHelper
                 File.Copy(Environment.ProcessPath!, Path.Combine(InstallDir, "Notch.exe"), true);
             }
             var exe = Path.Combine(InstallDir, "Notch.exe");
-            int rc = RunSchtasks($"/Create /TN \"{TaskName}\" /TR \"\\\"{exe}\\\" --fps-helper\" /SC ONLOGON /RL HIGHEST /F");
+            // Gorev XML ile olusturulur: schtasks'in varsayilanlari "yalnizca prizdeyken baslat",
+            // "pile gecince durdur" ve "72 saat sonra sonlandir"dir; dizustunde FPS hic olculmezdi.
+            // XML yalnizca yoneticinin yazabildigi kurulum klasorune yazilir.
+            var xmlPath = Path.Combine(InstallDir, "fps-task.xml");
+            File.WriteAllText(xmlPath, TaskXml(exe), System.Text.Encoding.Unicode);
+            int rc;
+            try { rc = RunSchtasks($"/Create /TN \"{TaskName}\" /XML \"{xmlPath}\" /F"); }
+            finally { try { File.Delete(xmlPath); } catch { } }
             if (rc != 0) return rc;
             RunSchtasks($"/Run /TN \"{TaskName}\"");
             return 0;
@@ -139,8 +147,12 @@ public static class FpsHelper
         var meter = new FrameMeter();
         try { TraceEventSession.GetActiveSession("NotchFps")?.Stop(); } catch { }
         using var session = new TraceEventSession("NotchFps") { StopOnDispose = true };
-        session.EnableProvider(DxgiGuid, TraceEventLevel.Informational, ulong.MaxValue);
-        session.EnableProvider(D3D9Guid, TraceEventLevel.Informational, ulong.MaxValue);
+        // Yalnizca Present olaylari istenir: suzme saglayici tarafinda yapilir, oyun diger DXGI/D3D9
+        // olaylarini (nesne, gunluk...) hic uretmez; boylece oyuna binen yuk azalir.
+        session.EnableProvider(DxgiGuid, TraceEventLevel.Informational, ulong.MaxValue,
+            new TraceEventProviderOptions { EventIDsToEnable = new List<int> { 42, 55 } });
+        session.EnableProvider(D3D9Guid, TraceEventLevel.Informational, ulong.MaxValue,
+            new TraceEventProviderOptions { EventIDsToEnable = new List<int> { 1 } });
         session.Source.AllEvents += e =>
         {
             int id = (int)e.ID;
@@ -166,6 +178,44 @@ public static class FpsHelper
     // ---------------- yardimcilar ----------------
 
     static string? SafePath(Process p) { try { return p.MainModule?.FileName; } catch { return null; } }
+
+    /// <summary>Oturum acilisinda en yuksek yetkiyle baslayan, pilde de calisan ve sure siniri olmayan gorev.</summary>
+    static string TaskXml(string exe)
+    {
+        static string X(string s) => System.Security.SecurityElement.Escape(s) ?? "";
+        var user = System.Security.Principal.WindowsIdentity.GetCurrent().Name;
+        return $"""
+            <?xml version="1.0" encoding="UTF-16"?>
+            <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+              <Triggers>
+                <LogonTrigger><Enabled>true</Enabled></LogonTrigger>
+              </Triggers>
+              <Principals>
+                <Principal id="Author">
+                  <UserId>{X(user)}</UserId>
+                  <LogonType>InteractiveToken</LogonType>
+                  <RunLevel>HighestAvailable</RunLevel>
+                </Principal>
+              </Principals>
+              <Settings>
+                <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+                <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+                <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+                <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+                <AllowHardTerminate>true</AllowHardTerminate>
+                <IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings>
+                <Enabled>true</Enabled>
+                <Priority>7</Priority>
+              </Settings>
+              <Actions Context="Author">
+                <Exec>
+                  <Command>{X(exe)}</Command>
+                  <Arguments>--fps-helper</Arguments>
+                </Exec>
+              </Actions>
+            </Task>
+            """;
+    }
 
     static void CopyDir(string src, string dst)
     {

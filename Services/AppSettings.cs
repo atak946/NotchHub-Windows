@@ -148,7 +148,22 @@ public sealed class AppSettings
                 return loaded;
             }
         }
-        catch { }
+        catch
+        {
+            // Bozuk dosyayi sakla: ilk kayit uzerine yazip kurtarilamaz hale getirmesin
+            try { File.Copy(FilePath, FilePath + ".bad", true); } catch { }
+            // Yarida kalmis bir kayittan once yazilmis yedek varsa onu kullan
+            try
+            {
+                var bak = FilePath + ".bak";
+                if (File.Exists(bak))
+                {
+                    var restored = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(bak));
+                    if (restored != null) return restored;
+                }
+            }
+            catch { }
+        }
         var s = new AppSettings();
         // Eski surumde otomatik baslatma kapatildiysa bunu koru
         if (File.Exists(Path.Combine(Path.GetDirectoryName(FilePath)!, "no-autostart"))) s.AutoStart = false;
@@ -160,7 +175,20 @@ public sealed class AppSettings
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-            File.WriteAllText(FilePath, JsonSerializer.Serialize(Current, new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
+            // Once gecici dosyaya yaz, sonra tek adimda degistir: yazma yarida kesilirse eski dosya saglam kalir
+            var tmp = FilePath + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(Current, new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
+            try
+            {
+                if (File.Exists(FilePath)) File.Replace(tmp, FilePath, FilePath + ".bak", ignoreMetadataErrors: true);
+                else File.Move(tmp, FilePath);
+            }
+            catch
+            {
+                // Yedek dosya kilitli olabilir (antivirus, esitleme): ayarlar yine de kaydedilsin
+                File.Copy(tmp, FilePath, true);
+                try { File.Delete(tmp); } catch { }
+            }
         }
         catch { }
         Changed?.Invoke();

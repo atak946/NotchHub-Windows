@@ -573,7 +573,13 @@ public partial class MainWindow : Window
         IdleClock.Text = now.ToString("HH:mm", Tr);
         HdrClock.Text = now.ToString("HH:mm", Tr);
         HdrDate.Text = now.ToString("d MMMM dddd", Tr);
-        if (now.Date != _calBuiltFor) BuildCalendar();
+        if (now.Date != _calBuiltFor)
+        {
+            // Ay dondu ve kullanici o an "bu ay"i goruyorduysa yeni aya gec
+            if (_calBuiltFor != default && _calMonth == new DateTime(_calBuiltFor.Year, _calBuiltFor.Month, 1))
+                _calMonth = new DateTime(now.Year, now.Month, 1);
+            BuildCalendar();
+        }
         if (_mode == Mode.Expanded && TabMedia.IsChecked == true) UpdateMediaProgress();
     }
 

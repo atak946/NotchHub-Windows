@@ -129,25 +129,39 @@ public sealed class AudioMixerService : IDisposable
         foreach (var s in app.Sessions) try { s.SimpleAudioVolume.Mute = mute; } catch { }
     }
 
+    // Karistirici ses sekmesi acikken 1.5 sn'de bir yenilenir ve arayuz is parcaciginda calisir:
+    // surec bilgisi (yol, aciklama) pahalidir, bu yuzden surec basina bir kez okunur.
+    static readonly Dictionary<int, (DateTime Start, string Key, string Name, string? Path)> DescribeCache = new();
+
     static (string key, string name, string? path) Describe(int pid)
     {
         try
         {
             using var p = Process.GetProcessById(pid);
+            DateTime start = default;
+            try { start = p.StartTime; } catch { }
+            if (DescribeCache.TryGetValue(pid, out var c) && c.Start == start) return (c.Key, c.Name, c.Path);
+
             string key = p.ProcessName;
-            string? path = null;
             string name = key;
+            // MainModule tum modulleri tarar ve korumali sureclerde hata verir; bu cagri hafif ve sinirli yetkiyle calisir
+            string? path = GameDetector.ImagePath((uint)pid);
             try
             {
-                path = p.MainModule?.FileName;
                 if (path != null)
                 {
                     var desc = FileVersionInfo.GetVersionInfo(path).FileDescription;
                     if (!string.IsNullOrWhiteSpace(desc)) name = desc.Trim();
                 }
             }
-            catch { /* yonetici olarak calisan surece erisilemez */ }
+            catch { }
             if (name.Length > 0) name = char.ToUpper(name[0]) + name[1..];
+            // Baslangic zamani okunamadiysa (PID yeniden kullanilabilir) veya yol gecici olarak alinamadiysa onbellege alma
+            if (start != default && path != null)
+            {
+                if (DescribeCache.Count > 200) DescribeCache.Clear();
+                DescribeCache[pid] = (start, key, name, path);
+            }
             return (key, name, path);
         }
         catch { return ($"pid{pid}", $"İşlem {pid}", null); }

@@ -1,5 +1,6 @@
 using System;
 using System.Runtime.InteropServices;
+using System.Threading;
 using NAudio.CoreAudioApi;
 
 namespace Notch.Services;
@@ -7,10 +8,21 @@ namespace Notch.Services;
 /// <summary>
 /// Klavyedeki ses tuslarini (ac / kis / sessiz) Windows'tan once yakalar ve sesi kendisi degistirir.
 /// Windows tusu hic gormedigi icin kendi ses kutusunu (OSD) gostermez; yalnizca notch'un gostergesi cikar.
-/// Not: Tus yakalama yalnizca Enabled iken yapilir; kapaliyken tuslar normal sekilde Windows'a gider.
+/// Kanca yalnizca Enabled iken kurulur ve kendi mesaj dongusu olan ayri bir is parcaciginda calisir:
+/// arayuz is parcacigi takilsa bile sistemdeki tus basislari gecikmez, Windows da kancayi dusurmez.
 /// </summary>
 public sealed class VolumeKeyHook : IDisposable
 {
+    const uint WM_QUIT = 0x12;
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam, lParam; public uint time; public int x, y; }
+
+    [DllImport("user32.dll")] static extern int GetMessage(out MSG msg, IntPtr hwnd, uint min, uint max);
+    [DllImport("user32.dll")] static extern bool PeekMessage(out MSG msg, IntPtr hwnd, uint min, uint max, uint remove);
+    [DllImport("user32.dll")] static extern bool PostThreadMessage(uint thread, uint msg, IntPtr w, IntPtr l);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+
     const int WH_KEYBOARD_LL = 13;
     const int WM_KEYDOWN = 0x100, WM_SYSKEYDOWN = 0x104;
     const uint VK_MUTE = 0xAD, VK_DOWN = 0xAE, VK_UP = 0xAF;
@@ -27,10 +39,18 @@ public sealed class VolumeKeyHook : IDisposable
     [DllImport("kernel32.dll")] static extern IntPtr GetModuleHandle(string? name);
 
     readonly LowLevelKeyboardProc _proc;   // GC toplamasin diye alanda tutulur
-    readonly MMDeviceEnumerator _enum = new();
+    MMDeviceEnumerator? _enum;             // kanca is parcaciginda olusturulur ve kullanilir
     IntPtr _hook;
+    Thread? _thread;
+    uint _threadId;
+    bool _installed, _enabled;
 
-    public bool Enabled { get; set; }
+    /// <summary>Ses tuslarini yakala. Kapaliyken kanca hic kurulu degildir.</summary>
+    public bool Enabled
+    {
+        get => _enabled;
+        set { _enabled = value; if (_installed) Sync(); }
+    }
 
     // Teshis: %AppData%\Notch\debug-keys dosyasi varsa ses olaylari keys.log'a yazilir
     static readonly string DebugFlag = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Notch", "debug-keys");
@@ -46,8 +66,52 @@ public sealed class VolumeKeyHook : IDisposable
 
     public void Install()
     {
-        if (_hook != IntPtr.Zero) return;
-        _hook = SetWindowsHookEx(WH_KEYBOARD_LL, _proc, GetModuleHandle(null), 0);
+        _installed = true;
+        Sync();
+    }
+
+    bool _running; // is parcacigi istenmis ve WM_QUIT gonderilmemis
+
+    void Sync()
+    {
+        if (_enabled && !_running) Start();
+        else if (!_enabled && _running) Stop();
+    }
+
+    void Start()
+    {
+        // Onceki is parcacigi hala kapaniyorsa bitmesini bekle: iki kanca ayni anda kurulmasin
+        if (_thread != null)
+        {
+            if (!_thread.Join(5000)) return;
+            _thread = null;
+        }
+        using var ready = new ManualResetEventSlim();
+        _thread = new Thread(() =>
+        {
+            PeekMessage(out _, IntPtr.Zero, 0, 0, 0); // mesaj kuyrugunu olustur (WM_QUIT alinabilsin)
+            _threadId = GetCurrentThreadId();
+            try { _enum = new MMDeviceEnumerator(); } catch { }
+            _hook = SetWindowsHookEx(WH_KEYBOARD_LL, _proc, GetModuleHandle(null), 0);
+            ready.Set();
+            while (GetMessage(out var msg, IntPtr.Zero, 0, 0) > 0) { }
+            if (_hook != IntPtr.Zero) { UnhookWindowsHookEx(_hook); _hook = IntPtr.Zero; }
+            _enum?.Dispose();
+            _enum = null;
+        })
+        { IsBackground = true, Name = "Notch volume keys" };
+        _thread.Start();
+        ready.Wait(2000);
+        _running = true;
+    }
+
+    void Stop()
+    {
+        _running = false;
+        if (_threadId != 0) PostThreadMessage(_threadId, WM_QUIT, IntPtr.Zero, IntPtr.Zero);
+        _threadId = 0;
+        // Zaman asiminda referans tutulur; Start onu bitmesini bekler
+        if (_thread != null && _thread.Join(2000)) _thread = null;
     }
 
     IntPtr HookProc(int code, IntPtr w, IntPtr l)
@@ -73,6 +137,7 @@ public sealed class VolumeKeyHook : IDisposable
     {
         try
         {
+            if (_enum == null) return;
             using var dev = _enum.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
             var v = dev.AudioEndpointVolume;
             if (vk == VK_MUTE) { v.Mute = !v.Mute; return; }
@@ -87,7 +152,7 @@ public sealed class VolumeKeyHook : IDisposable
 
     public void Dispose()
     {
-        if (_hook != IntPtr.Zero) { UnhookWindowsHookEx(_hook); _hook = IntPtr.Zero; }
-        _enum.Dispose();
+        _installed = false;
+        if (_running) Stop();
     }
 }
