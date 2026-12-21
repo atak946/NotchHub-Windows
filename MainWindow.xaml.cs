@@ -704,12 +704,19 @@ public partial class MainWindow : Window
                 if (n.Value.Kind == kind) _toastQueue.Remove(n);
                 n = next;
             }
-            if (_mode == Mode.Toast && _currentToast?.Kind == kind) { DisplayToast(item); return; }
+            // Ekrandaki ayni tur bildirim aninda yenilenir; Caps ve Num Lock birbirinin yerine de gecer
+            if (_mode == Mode.Toast && _currentToast is { } cur && (cur.Kind == kind || (IsLockKind(cur.Kind) && IsLockKind(kind))))
+            {
+                DisplayToast(item);
+                return;
+            }
         }
         _toastQueue.AddLast(item);
         while (_toastQueue.Count > 12) _toastQueue.RemoveFirst();
         PumpToasts();
     }
+
+    static bool IsLockKind(string kind) => kind is "caps" or "num";
 
     /// <summary>Notch musaitse siradaki bildirimi gosterir.</summary>
     void PumpToasts()
