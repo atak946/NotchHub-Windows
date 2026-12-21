@@ -198,6 +198,7 @@ public partial class SettingsWindow : Window
                 Row("Şarkı değişince", null, Toggle(() => S.NotifyTrack, v => S.NotifyTrack = v));
                 Row("Bir şey kopyalanınca", null, Toggle(() => S.NotifyCopy, v => S.NotifyCopy = v));
                 Row("Ses çıkış cihazı değişince", null, Toggle(() => S.NotifyDevice, v => S.NotifyDevice = v));
+                Row("Caps Lock / Num Lock değişince", null, Toggle(() => S.NotifyLockKeys, v => S.NotifyLockKeys = v));
                 Row("Bluetooth cihaz bağlanınca / kopunca", null, Toggle(() => S.NotifyBluetooth, v => S.NotifyBluetooth = v));
                 Row("İndirme tamamlanınca", "İndirilenler klasörüne yeni dosya düşünce.", Toggle(() => S.NotifyDownloads, v => S.NotifyDownloads = v));
                 Row("İnen dosyaları tepsiye ekle", "Sürükleyip istediğin yere bırakabilmen için.", Toggle(() => S.DownloadsToTray, v => S.DownloadsToTray = v));

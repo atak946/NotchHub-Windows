@@ -52,6 +52,7 @@ public sealed class AppSettings
     public bool NotifyTrack { get; set; } = true;
     public bool NotifyCopy { get; set; } = true;
     public bool NotifyDevice { get; set; } = true;
+    public bool NotifyLockKeys { get; set; } = true;        // Caps Lock / Num Lock acilip kapaninca
     public double ToastSeconds { get; set; } = 3;
     public bool NotifyWindows { get; set; } = true;        // WhatsApp, Zoom, Discord... Windows bildirimleri
     public bool NotifyShowContent { get; set; } = true;    // kapaliysa yalnizca uygulama adi gosterilir

@@ -32,6 +32,12 @@ public partial class MainWindow
     bool _alertGpu, _alertRam, _alertDisk;
     bool _lastFocus;
 
+    // Caps Lock / Num Lock: tus durumu kisa araliklarla okunur (klavye kancasi gerekmez)
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern short GetKeyState(int vk);
+    const int VK_CAPITAL = 0x14, VK_NUMLOCK = 0x90;
+    readonly DispatcherTimer _lockPoll = new() { Interval = TimeSpan.FromMilliseconds(150) };
+    bool _caps, _num;
+
     public Installer.UpdateInfo? PendingUpdate { get; private set; }
 
     // ================================================================
@@ -68,6 +74,10 @@ public partial class MainWindow
         _health.Tick += (_, _) => CheckHealth();
         _health.Start();
 
+        // Caps Lock / Num Lock
+        _lockPoll.Tick += (_, _) => CheckLockKeys();
+        UpdateLockPoll();
+
         // Guncelleme
         if (S.AutoCheckUpdates) _ = CheckUpdatesAsync(silent: true);
 
@@ -81,6 +91,26 @@ public partial class MainWindow
         _downloads?.Dispose();
         _brightness.Dispose();
         _health.Stop();
+        _lockPoll.Stop();
+    }
+
+    /// <summary>Ayar aciksa tus durumunu izlemeye baslar; kapaliysa zamanlayici hic calismaz.</summary>
+    void UpdateLockPoll()
+    {
+        if (S.NotifyLockKeys == _lockPoll.IsEnabled) return;
+        if (!S.NotifyLockKeys) { _lockPoll.Stop(); return; }
+        // Acilista mevcut durum bildirilmez, yalnizca bundan sonraki degisiklikler
+        _caps = (GetKeyState(VK_CAPITAL) & 1) != 0;
+        _num = (GetKeyState(VK_NUMLOCK) & 1) != 0;
+        _lockPoll.Start();
+    }
+
+    void CheckLockKeys()
+    {
+        bool caps = (GetKeyState(VK_CAPITAL) & 1) != 0;
+        bool num = (GetKeyState(VK_NUMLOCK) & 1) != 0;
+        if (caps != _caps) { _caps = caps; ShowToast("\uE765", caps ? "Caps Lock açık" : "Caps Lock kapalı", caps ? "BÜYÜK HARF" : "küçük harf", kind: "caps"); }
+        if (num != _num) { _num = num; ShowToast("\uE765", num ? "Num Lock açık" : "Num Lock kapalı", num ? "Sayı tuşları etkin" : "Sayı tuşları kapalı", kind: "num"); }
     }
 
     void OnMoreTabShown()
@@ -116,15 +146,6 @@ public partial class MainWindow
     // ================================================================
     //  Bosta gostergeler
     // ================================================================
-
-    double IdleMoreWidth()
-    {
-        double w = 0;
-        if (IdleMeeting.Visibility == Visibility.Visible) w += 70;
-        if (IdleFocus.Visibility == Visibility.Visible) w += 22;
-        if (IdleCam.Visibility == Visibility.Visible) w += 16;
-        return w;
-    }
 
     void UpdateIdleMore()
     {

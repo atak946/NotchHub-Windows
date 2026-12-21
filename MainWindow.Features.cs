@@ -157,6 +157,7 @@ public partial class MainWindow
         if (_lastCity != S.WeatherCity) { _lastCity = S.WeatherCity; _ = _weather.Refresh(); }
         _ping.Active = HudActive;
         _volKeys.Enabled = S.HideWindowsVolumeOsd;
+        UpdateLockPoll();
         ApplyBanners();
         _stats.Active = StatsNeeded();
         if (_media.HasMedia) _ = _lyrics.Load(_media.Title, _media.Artist, _media.Duration);
@@ -184,14 +185,20 @@ public partial class MainWindow
     //  Bosta gorunum ekleri (mikrofon, hava, oyun gostergesi)
     // ================================================================
 
+    // Saat/HUD ortada durur; iki yanda da en genis grup kadar yer ayrilir ki ust uste binmesin
     double IdleWidth()
     {
-        if (HudActive && _mode == Mode.Idle) return 330;
-        double w = 140;
-        if (_media.HasMedia || _timer.Active) w += 100;
-        if (IdleWeather.Visibility == Visibility.Visible) w += 56;
-        if (IdleMic.Visibility == Visibility.Visible) w += 22;
-        return w + IdleMoreWidth();
+        double center = Measured(HudActive ? IdleHud : IdleClock);
+        double side = Math.Max(Measured(IdleRight), Math.Max(Measured(IdleArt), Measured(IdleLeftIcon)));
+        double min = HudActive && _mode == Mode.Idle ? 330 : _media.HasMedia || _timer.Active ? 240 : 140;
+        // 48: kenar bosluklari (kulaklar haric) + merkez ile yan gruplar arasi bosluk
+        return Math.Max(min, center + 2 * side + 48);
+    }
+
+    static double Measured(UIElement el)
+    {
+        el.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        return el.DesiredSize.Width;
     }
 
     void UpdateIdleExtras()

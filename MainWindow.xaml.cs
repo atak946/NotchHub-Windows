@@ -695,16 +695,16 @@ public partial class MainWindow : Window
     {
         if (S.Hidden) return;
         var item = new ToastItem(icon, title, sub, art, kind, DateTime.Now);
-        if (kind == "track")
+        if (kind is "track" or "caps" or "num")
         {
-            // Art arda sarki degisirse yalnizca sonuncusu kalsin
+            // Art arda sarki degisirse (veya Caps/Num Lock'a basilirsa) yalnizca sonuncusu kalsin
             for (var n = _toastQueue.First; n != null;)
             {
                 var next = n.Next;
-                if (n.Value.Kind == "track") _toastQueue.Remove(n);
+                if (n.Value.Kind == kind) _toastQueue.Remove(n);
                 n = next;
             }
-            if (_mode == Mode.Toast && _currentToast?.Kind == "track") { DisplayToast(item); return; }
+            if (_mode == Mode.Toast && _currentToast?.Kind == kind) { DisplayToast(item); return; }
         }
         _toastQueue.AddLast(item);
         while (_toastQueue.Count > 12) _toastQueue.RemoveFirst();
